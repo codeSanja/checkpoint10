@@ -2,8 +2,8 @@
 #include <cmath>
 #include <vector>
 
-#include "rclcpp/rclcpp.hpp"
 #include "nav_msgs/msg/odometry.hpp"
+#include "rclcpp/rclcpp.hpp"
 #include "std_msgs/msg/float32_multi_array.hpp"
 #include "tf2/LinearMath/Matrix3x3.h"
 #include "tf2/LinearMath/Quaternion.h"
@@ -15,9 +15,12 @@ public:
   EightTrajectory() : Node("eight_trajectory") {
     odom_subscription_ = create_subscription<nav_msgs::msg::Odometry>(
         "/odom", 10,
-        std::bind(&EightTrajectory::odom_callback, this, std::placeholders::_1));
-    wheel_publisher_ = create_publisher<std_msgs::msg::Float32MultiArray>("/wheel_speed", 10);
-    control_timer_ = create_wall_timer(100ms, std::bind(&EightTrajectory::control_callback, this));
+        std::bind(&EightTrajectory::odom_callback, this,
+                  std::placeholders::_1));
+    wheel_publisher_ =
+        create_publisher<std_msgs::msg::Float32MultiArray>("/wheel_speed", 10);
+    control_timer_ = create_wall_timer(
+        100ms, std::bind(&EightTrajectory::control_callback, this));
     RCLCPP_INFO(get_logger(), "Initialized eight trajectory node");
   }
 
@@ -25,8 +28,9 @@ private:
   void odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg) {
     x_ = msg->pose.pose.position.x;
     y_ = msg->pose.pose.position.y;
-    tf2::Quaternion q(msg->pose.pose.orientation.x, msg->pose.pose.orientation.y,
-                      msg->pose.pose.orientation.z, msg->pose.pose.orientation.w);
+    tf2::Quaternion q(
+        msg->pose.pose.orientation.x, msg->pose.pose.orientation.y,
+        msg->pose.pose.orientation.z, msg->pose.pose.orientation.w);
     double roll, pitch;
     tf2::Matrix3x3(q).getRPY(roll, pitch, phi_);
     odom_received_ = true;
@@ -38,14 +42,34 @@ private:
     if (!odom_received_) {
       return;
     }
-    double wz, vx, vy;
-    velocity2twist(0.0, 0.1, 0.0, wz, vx, vy);
-    std_msgs::msg::Float32MultiArray msg;
-    msg.data = twist2wheels(wz, vx, vy);
-    wheel_publisher_->publish(msg);
+    if (!targets_initialized_) {
+      target_x_ = x_;
+      target_y_ = y_;
+      target_phi_ = phi_;
+      targets_initialized_ = true;
+    }
+    if (!segment_started_) {
+      start_segment();
+    }
   }
 
-  void velocity2twist(double dphi, double dx, double dy, double &wz, double &vx, double &vy) {
+  void start_segment() {
+    const std::vector<double> &w = waypoints_[waypoint_index_];
+    target_phi_ = normalize(target_phi_ + w[0]);
+    target_x_ = target_x_ + w[1];
+    target_y_ = target_y_ + w[2];
+    segment_started_ = true;
+    RCLCPP_INFO(get_logger(),
+                "Waypoint %zu: target x = %.3f, y = %.3f, phi = %.3f",
+                waypoint_index_ + 1, target_x_, target_y_, target_phi_);
+  }
+
+  double normalize(double angle) {
+    return std::atan2(std::sin(angle), std::cos(angle));
+  }
+
+  void velocity2twist(double dphi, double dx, double dy, double &wz, double &vx,
+                      double &vy) {
     wz = dphi;
     vx = std::cos(phi_) * dx + std::sin(phi_) * dy;
     vy = -std::sin(phi_) * dx + std::cos(phi_) * dy;
@@ -61,13 +85,24 @@ private:
   }
 
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_subscription_;
-  rclcpp::Publisher<std_msgs::msg::Float32MultiArray>::SharedPtr wheel_publisher_;
+  rclcpp::Publisher<std_msgs::msg::Float32MultiArray>::SharedPtr
+      wheel_publisher_;
   rclcpp::TimerBase::SharedPtr control_timer_;
 
   double x_ = 0.0;
   double y_ = 0.0;
   double phi_ = 0.0;
   bool odom_received_ = false;
+  const std::vector<std::vector<double>> waypoints_ = {
+      {0.0, 1.0, -1.0},     {0.0, 1.0, 1.0},       {0.0, 1.0, 1.0},
+      {-1.5708, 1.0, -1.0}, {-1.5708, -1.0, -1.0}, {0.0, -1.0, 1.0},
+      {0.0, -1.0, 1.0},     {0.0, -1.0, -1.0}};
+  size_t waypoint_index_ = 0;
+  bool targets_initialized_ = false;
+  bool segment_started_ = false;
+  double target_x_ = 0.0;
+  double target_y_ = 0.0;
+  double target_phi_ = 0.0;
 
   const double r_ = 0.05;
   const double l_ = 0.085;
